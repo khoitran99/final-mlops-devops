@@ -1,0 +1,79 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v1
+
+      - name: Build, Tag, and Push Image to Amazon ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: aqi-forecasting-mvp-fastapi
+          IMAGE_TAG: latest # For MVP, we stick to latest. Ideally use git sha.
+        run: |
+          # Build the Docker image
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -f serving/Dockerfile .
+
+          # Push the image to ECR
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+
+    steps:
+      - name: Checkout Code (for docker-compose file)
+        uses: actions/checkout@v3
+
+      - name: Deploy to EC2
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.SERVER_IP }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            # Navigate to project
+            cd ~/projects/mvp
+
+            # Pull latest code (if git is set up, otherwise we rely on scp in previous steps but here we assume git or just docker pull)
+            # Since user manually SCP'd files, we might need to SCP the new compose file.
+            # But 'appleboy/ssh-action' doesn't easily SCP from here unless we use 'scp-action'.
+            # For "GitOps" usually we run 'git pull' on server.
+            # Let's assume we want to just pull the new IMAGE for now.
+
+            cd infrastructure
+
+            # Login to ECR on the server to be able to pull
+            aws ecr get-login-password --region ${{ secrets.AWS_REGION }} | docker login --username AWS --password-stdin 651410557077.dkr.ecr.ap-southeast-1.amazonaws.com
+
+            # Pull new images
+            docker compose -f docker-compose.prod.yml pull fastapi
+
+            # Restart services
+            docker compose -f docker-compose.prod.yml up -d
+
+            # Cleaning up unused images
+            docker image prune -f

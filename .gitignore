@@ -1,0 +1,21 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+
+# Keys and Secrets
+*.pem
+*.key
+*.p12
+
+# Python
+__pycache__/
+*.pyc
+
+mlruns/
+.DS_Store
